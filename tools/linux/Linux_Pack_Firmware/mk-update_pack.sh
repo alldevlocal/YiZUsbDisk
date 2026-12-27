@@ -46,6 +46,8 @@ function msg_help()
 	echo "       -id|--chip-id      (Essential) input chip id."
 	echo "        -i|--image        (Essential) input firmware image path."
 	echo "        -p|--parameter    (Optional) the partition file path (Not added by default)."
+	echo "        -o|--output       (Optional) output image file name (default: update.img)."
+	echo "        -e|--exclude      (Optional) comma separated partitions to skip."
 }
 
 function chk_param()
@@ -66,6 +68,12 @@ function chk_param()
 			-i|--image)
 				IMAGE_PATH=$2
 				cnt=$(( cnt + 1 ))
+				;;
+			-o|--output)
+				OUTPUT_IMAGE=$2
+				;;
+			-e|--exclude)
+				EXCLUDE_PARTITIONS=$2
 				;;
 			-id|--chip-id)
 				CHIP_ID=$2
@@ -182,6 +190,11 @@ function create_package_file()
 	IFS=,
 	for part in $SPECIAL_PARTITIONS $PARTITIONS;
 	do
+		case ",$EXCLUDE_PARTITIONS," in
+			*",$part,"*)
+				continue
+				;;
+		esac
 		case $part in
 			package-file)
 				PACKAGE_CFG="$part	package-file\n$PACKAGE_CFG"
@@ -213,11 +226,13 @@ PARTITION_FILE=""
 SPECIAL_PARTITIONS="bootloader,package-file"
 PARTITIONS=""
 PACKAGE_CFG=""
+OUTPUT_IMAGE="update.img"
+EXCLUDE_PARTITIONS=""
 
 chk_param $@
 
 msg_info "partition file name: $PARTITION_FILE"
-msg_info "start to package update.img..."
+msg_info "start to package $OUTPUT_IMAGE..."
 
 get_partition_names
 
@@ -227,9 +242,9 @@ echo "TOOL_PATH=$cwd"
 
 $cwd/afptool -pack $IMAGE_PATH $IMAGE_PATH/update_tmp.img || pause
 
-$cwd/rkImageMaker $CHIP_ID $IMAGE_PATH/download.bin $IMAGE_PATH/update_tmp.img  $IMAGE_PATH/update.img -os_type:androidos || pause
+$cwd/rkImageMaker $CHIP_ID $IMAGE_PATH/download.bin $IMAGE_PATH/update_tmp.img  $IMAGE_PATH/$OUTPUT_IMAGE -os_type:androidos || pause
 
-msg_info "Making $CHIP_ID update.img OK."
+msg_info "Making $CHIP_ID $OUTPUT_IMAGE OK."
 
 # remove temporay image
 rm -f $IMAGE_PATH/update_tmp.img

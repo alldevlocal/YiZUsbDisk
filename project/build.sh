@@ -81,8 +81,6 @@ OTA_SCRIPT_PATH=$RK_PROJECT_PATH_RAMDISK
 ENV_CFG_FILE=$RK_PROJECT_OUTPUT_IMAGE/.env.txt
 ENV_SIZE=""
 ENV_OFFSET=""
-MACADDRFILE="$SDK_ROOT_DIR/.macaddr"
-MACADDR=""
 
 ################################################################################
 # Public Configure
@@ -379,12 +377,6 @@ function build_select_board() {
 	#cp $TARGET_PRODUCT_DIR/$RK_BUILD_TARGET_BOARD $BOARD_CONFIG
 	msg_info "switching to board: $(realpath $BOARD_CONFIG)"
 
-	if [ ! -f $MACADDRFILE ]; then
-		echo $(printf '%02x' $((0x$(od /dev/urandom -N1 -t x1 -An | cut -c 2-) & 0xFE | 0x02)); od /dev/urandom -N5 -t x1 -An | sed 's/ /:/g') > $MACADDRFILE
-	fi
-	MACADDR=$(cat $MACADDRFILE)
-	msg_info "Ethernet address is $MACADDR"
-
 	if [ "$1" = "LUNCH-FORCE" ]; then
 		finish_build
 		exit 0
@@ -466,6 +458,7 @@ function usage() {
 	echo "recovery           -build recovery"
 	echo "tool               -build tool"
 	echo "updateimg          -build update image"
+	echo "updateimg_nouserdata -build update image without userdata"
 	echo "unpackimg          -unpack update image"
 	echo "factory            -build factory image"
 	echo "all                -build uboot, kernel, rootfs, recovery image"
@@ -782,12 +775,6 @@ function build_env() {
 
 	echo "$SYS_BOOTARGS" >>$ENV_CFG_FILE
 	echo "sd_parts=mmcblk0:16K@512(env),512K@32K(idblock),4M(uboot)" >>$ENV_CFG_FILE
-	if [ -f $MACADDRFILE ]; then
-		MACADDR=$(cat $MACADDRFILE)
-	fi
-	if [ "$MACADDR" != "" ]; then
-		echo "ethaddr=$MACADDR" >>$ENV_CFG_FILE
-	fi
 	# build env.img
 	$RK_PROJECT_PATH_PC_TOOLS/mkenvimage -s $ENV_SIZE -p 0x0 -o $env_cfg_img $ENV_CFG_FILE
 	chmod +r $env_cfg_img
@@ -1196,6 +1183,19 @@ function build_updateimg() {
 
 	# run update.img package script
 	$PACK_TOOL_PATH/mk-update_pack.sh -id $RK_CHIP -i $IMAGE_PATH
+
+	finish_build
+}
+
+function build_updateimg_nouserdata() {
+	# Enable building if env partition is no exist
+	check_config ENV_SIZE || return 0
+
+	IMAGE_PATH=$RK_PROJECT_OUTPUT_IMAGE
+	PACK_TOOL_PATH=$SDK_ROOT_DIR/tools/linux/Linux_Pack_Firmware
+
+	# run update.img package script without userdata.img
+	$PACK_TOOL_PATH/mk-update_pack.sh -id $RK_CHIP -i $IMAGE_PATH -o update_nouserdata.img -e userdata
 
 	finish_build
 }
@@ -2870,6 +2870,7 @@ while [ $# -ne 0 ]; do
 	firmware) option=build_firmware ;;
 	ota) option=build_ota ;;
 	updateimg) option=build_updateimg ;;
+	updateimg_nouserdata) option=build_updateimg_nouserdata ;;
 	unpackimg) option=build_unpack_updateimg ;;
 	factory) option=build_factory ;;
 	recovery) option=build_recovery ;;

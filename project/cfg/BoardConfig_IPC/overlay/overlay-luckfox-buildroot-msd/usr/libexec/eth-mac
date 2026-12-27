@@ -14,36 +14,109 @@ logdir=${LOG%/*}
 [ -n "$logdir" ] || logdir=/
 mkdir -p "$logdir" 2>/dev/null || true
 
+write_mac_file() {
+    dir=${FILE%/*}
+    [ "$dir" != "$FILE" ] || dir=.
+    tmp="${logdir%/}/etheraddr.tmp.$$"
+    if mkdir -p "$dir" 2>/dev/null &&
+       printf '%s\n' "$1" > "$tmp" 2>/dev/null &&
+       chmod 644 "$tmp" 2>/dev/null &&
+       cp -p "$tmp" "$FILE" 2>/dev/null; then
+        rm -f "$tmp" 2>/dev/null || true
+        return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+}
+
+generate_mac() {
+    rand=$(od -An -N5 -tx1 /dev/urandom 2>/dev/null | tr -d ' \t\r\n')
+    case "$rand" in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+            generated_mac="02$(printf '%s' "$rand" | sed 's/../:&/g')"
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 if [ ! -e "$FILE" ]; then
-    log "no custom MAC address file ($FILE); keeping current $IFACE MAC"
-    exit 0
-fi
-
-if [ ! -f "$FILE" ] || [ ! -r "$FILE" ]; then
-    log "cannot read $FILE; keeping current $IFACE MAC"
-    exit 1
-fi
-
-mac=$(tr -d '\r' < "$FILE" | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q;}')
-if [ -z "$mac" ]; then
-    log "empty $FILE; keeping current $IFACE MAC"
-    exit 1
-fi
-
-mac=$(printf '%s' "$mac" | tr '-' ':' | tr 'A-F' 'a-f')
-case "$mac" in
-    [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;;
-    *)
-        log "invalid MAC address '$mac' in $FILE; keeping current $IFACE MAC"
+    if [ ! -d "/sys/class/net/$IFACE" ]; then
+        log "no MAC address file ($FILE) and interface $IFACE not found; keeping current $IFACE MAC"
+        exit 0
+    fi
+    current=$(cat "/sys/class/net/$IFACE/address" 2>/dev/null | tr 'A-F' 'a-f')
+    mac=$current
+    need_apply=0
+    case "$current" in
+        [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f])
+            case "$current" in
+                00:00:00:00:00:00|ff:ff:ff:ff:ff:ff)
+                    log "invalid current $IFACE MAC '$current'; generating legal MAC"
+                    if ! generate_mac; then
+                        log "cannot generate MAC address"
+                        exit 1
+                    fi
+                    mac=$generated_mac
+                    need_apply=1
+                    ;;
+            esac
+            ;;
+        *)
+            log "invalid current $IFACE MAC '$current'; generating legal MAC"
+            if ! generate_mac; then
+                log "cannot generate MAC address"
+                exit 1
+            fi
+            mac=$generated_mac
+            need_apply=1
+            ;;
+    esac
+    if ! write_mac_file "$mac"; then
+        log "cannot create $FILE; keeping current $IFACE MAC"
         exit 1
-        ;;
-esac
-case "$mac" in
-    00:00:00:00:00:00|ff:ff:ff:ff:ff:ff)
-        log "invalid MAC address '$mac' in $FILE; keeping current $IFACE MAC"
+    fi
+    if [ "$need_apply" = 0 ]; then
+        log "created $FILE with current $IFACE MAC $mac"
+        exit 0
+    fi
+    log "created $FILE with generated MAC $mac"
+else
+    if [ ! -f "$FILE" ] || [ ! -r "$FILE" ]; then
+        log "cannot read $FILE; keeping current $IFACE MAC"
         exit 1
-        ;;
-esac
+    fi
+
+    mac=$(tr -d '\r' < "$FILE" | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q;}')
+    if [ -z "$mac" ]; then
+        log "empty $FILE; keeping current $IFACE MAC"
+        exit 1
+    fi
+
+    mac=$(printf '%s' "$mac" | tr '-' ':' | tr 'A-F' 'a-f')
+    case "$mac" in
+        [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;;
+        *)
+            log "invalid MAC address '$mac' in $FILE; keeping current $IFACE MAC"
+            exit 1
+            ;;
+    esac
+    case "$mac" in
+        00:00:00:00:00:00|ff:ff:ff:ff:ff:ff)
+            log "invalid MAC address '$mac' in $FILE; generating legal MAC"
+            if ! generate_mac; then
+                log "cannot generate MAC address"
+                exit 1
+            fi
+            mac=$generated_mac
+            if ! write_mac_file "$mac"; then
+                log "cannot update $FILE; keeping current $IFACE MAC"
+                exit 1
+            fi
+            log "updated $FILE with generated MAC $mac"
+            ;;
+    esac
+fi
 
 if [ ! -d "/sys/class/net/$IFACE" ]; then
     log "interface $IFACE not found; cannot set MAC $mac"

@@ -430,15 +430,18 @@ After a manual edit, run `/usr/libexec/network-config` before
 
 ### Optional MAC address
 
-If `/userdata/etc/etheraddr` exists, `/usr/libexec/eth-mac` sets the MAC
-address of `eth0` to the address in the file. `S40network` runs it before
-configuring `eth0`, so the custom MAC is used for DHCP and static mode.
+At boot, `/usr/libexec/eth-mac` sets the MAC address of `eth0` from
+`/userdata/etc/etheraddr`. If the file does not exist, the script creates it
+with the current `eth0` MAC address. `S40network` runs it before configuring
+`eth0`, so the saved MAC is used for DHCP and static mode on later boots.
 
 - Put one MAC address in the file, for example
   `AA:BB:CC:DD:EE:FF` (case-insensitive; `-` separators are also accepted).
-- Empty, unreadable, or invalid addresses are ignored. The current MAC is
+- Empty, unreadable, or malformed addresses are ignored. The current MAC is
   kept and a message is written to `/run/eth-mac.log`.
-- If the file is absent, the hardware MAC is used.
+- If the address is `00:00:00:00:00:00` or `ff:ff:ff:ff:ff:ff`, the script
+  generates a legal local MAC address and saves it to the file.
+- If the file is absent, the current MAC is saved to the file.
 - To change the MAC, edit or delete `/userdata/etc/etheraddr` and run
   `/etc/init.d/S40network restart` or reboot.
 
