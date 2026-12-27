@@ -1,0 +1,1 @@
+project/cfg/BoardConfig_IPC/BoardConfig-SPI_NAND-diskemu-RV1106_Luckfox_Pico_Pro_Max-IPC.mk

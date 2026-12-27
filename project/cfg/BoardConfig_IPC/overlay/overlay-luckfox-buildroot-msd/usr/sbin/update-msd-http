@@ -1,0 +1,86 @@
+#!/bin/sh
+#
+# Replace files in the real read-only UBIFS root without flashing.
+# Usage: update-msd-http [path-to-rootfs-update.tar.gz]
+# Default archive: /tmp/rootfs-update.tar.gz
+# Archive paths are relative to the root, for example:
+#   usr/bin/msd_http
+#   usr/sbin/update-msd-http
+#   usr/libexec/dhcp-link
+#   etc/init.d/S40network
+# Only regular files are allowed. The board reboots after the update.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+
+ARCHIVE="${1:-/tmp/rootfs-update.tar.gz}"
+MOUNT_POINT=/mnt/rootfs
+INIT=/etc/init.d/S99msdhttp
+
+fail() {
+    echo "update-msd-http: $*" >&2
+    exit 1
+}
+
+ROOT_WAS_RO=0
+
+restore_and_fail() {
+    sync
+    if [ "$ROOT_WAS_RO" -eq 1 ]; then
+        mount -t ubifs -o remount,ro ubi0:rootfs "$MOUNT_POINT" 2>/dev/null
+    fi
+    umount "$MOUNT_POINT" 2>/dev/null
+    [ -x "$INIT" ] && "$INIT" start >/dev/null 2>&1
+    fail "$1"
+}
+
+[ "$(id -u)" -eq 0 ] || fail "must run as root"
+[ -f "$ARCHIVE" ] || fail "archive not found: $ARCHIVE"
+[ -s "$ARCHIVE" ] || fail "archive is empty: $ARCHIVE"
+
+LIST=$(tar -tzf "$ARCHIVE" 2>/dev/null) || fail "cannot read archive: $ARCHIVE"
+[ -n "$LIST" ] || fail "archive has no files: $ARCHIVE"
+
+if printf '%s\n' "$LIST" | grep -Eq '^/|(^|/)\.\.(/|$)'; then
+    fail "archive contains an absolute path or a .. path"
+fi
+
+if tar -tvzf "$ARCHIVE" 2>/dev/null | grep -qv '^-'; then
+    fail "archive must contain only regular files"
+fi
+
+if grep -q " $MOUNT_POINT " /proc/mounts 2>/dev/null; then
+    fail "$MOUNT_POINT is already mounted"
+fi
+
+[ -x "$INIT" ] && "$INIT" stop >/dev/null 2>&1
+
+mkdir -p "$MOUNT_POINT" || {
+    [ -x "$INIT" ] && "$INIT" start >/dev/null 2>&1
+    fail "cannot create $MOUNT_POINT"
+}
+if mount -t ubifs -o ro ubi0:rootfs "$MOUNT_POINT" 2>/dev/null; then
+    ROOT_WAS_RO=1
+    mount -t ubifs -o remount,rw ubi0:rootfs "$MOUNT_POINT" || {
+        umount "$MOUNT_POINT" 2>/dev/null
+        [ -x "$INIT" ] && "$INIT" start >/dev/null 2>&1
+        fail "cannot remount $MOUNT_POINT read-write"
+    }
+else
+    mount -t ubifs -o rw ubi0:rootfs "$MOUNT_POINT" || {
+        [ -x "$INIT" ] && "$INIT" start >/dev/null 2>&1
+        fail "cannot mount ubi0:rootfs"
+    }
+fi
+
+tar -xzf "$ARCHIVE" -C "$MOUNT_POINT" || restore_and_fail "cannot extract archive"
+sync
+
+if [ "$ROOT_WAS_RO" -eq 1 ]; then
+    mount -t ubifs -o remount,ro ubi0:rootfs "$MOUNT_POINT" || fail "cannot remount $MOUNT_POINT read-only"
+fi
+umount "$MOUNT_POINT" || fail "cannot unmount $MOUNT_POINT"
+
+echo "update-msd-http: installed files from $ARCHIVE"
+echo "update-msd-http: rebooting"
+reboot

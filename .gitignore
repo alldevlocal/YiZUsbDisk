@@ -1,0 +1,6 @@
+config/
+output/
+sysdrv/tools/board/dosfstools/dosfstools-4.2/
+IMAGE/
+media/samples/simple_test/
+.macaddr
